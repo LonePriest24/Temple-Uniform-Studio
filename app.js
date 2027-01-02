@@ -1,10 +1,19 @@
 'use strict';
 const CATS=['Helmet','Jersey','Pants','Socks','Cleats','Accessories'], TAGS=['Home','Away','Alternate','Specialty','Universal'];
+const RANDOM_MODES=['Home','Away','Alternates','Bowl/Specialty Home','Bowl/Specialty Away'];
+const LEGACY_MODES=['Any','Alternate','Specialty'];
+const modeFor=(mode,jersey)=>RANDOM_MODES.includes(mode)?mode:mode==='Alternate'?'Alternates':mode==='Specialty'?(isAwayJersey(jersey)?'Bowl/Specialty Away':'Bowl/Specialty Home'):'Home';
+const pieceName=p=>String(p?.name||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+const isHomeJersey=p=>!!p&&(p.id==='Jersey-Home'||['home','blue','temple blue','home jersey','blue jersey'].includes(pieceName(p)));
+const isStandardAwayJersey=p=>!!p&&(p.id==='Jersey-Away'||['away','white','away jersey','white jersey'].includes(pieceName(p)));
+function isAwayJersey(p){return !!p&&(isStandardAwayJersey(p)||p.tag==='Away'||/\b(away|white|ghost)\b/.test(pieceName(p))||['battlechrome','pillar of excellence'].includes(pieceName(p)));}
+const isAlternateJersey=p=>!!p&&(['Jersey-nightmare','Jersey-volt'].includes(p.id)||['nightmare','volt','nightmare jersey','volt jersey'].includes(pieceName(p)));
+const isChromeHelmet=p=>!!p&&(/chrome|steel and honor/.test(pieceName(p))||p.id==='Helmet-steel-and-honor');
 const $=s=>document.querySelector(s), main=$('#main'), modal=$('#dialog'), body=$('#modal-body');
 const uid=()=>crypto.randomUUID(), esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const icon=x=>'<svg aria-hidden="true"><use href="#'+x+'"/></svg>';
 const placeholder=(cat,tag)=>({id:cat+'-'+tag,cat,name:tag+' placeholder',tag,image:'',placeholder:true});
-function init(){const pieces=CATS.flatMap(cat=>['Home','Away','Alternate'].map(tag=>placeholder(cat,tag)));return {version:1,pieces,combos:[],history:[],selection:Object.fromEntries(CATS.map(c=>[c,c+'-Home'])),locks:{},filter:'Any',exclude:false};}
+function init(){const pieces=CATS.flatMap(cat=>['Home','Away','Alternate'].map(tag=>placeholder(cat,tag)));return {version:1,pieces,combos:[],history:[],selection:Object.fromEntries(CATS.map(c=>[c,c+'-Home'])),locks:{},filter:'Home',exclude:false};}
 const BUILTIN_CATALOG=[
  {id:'Helmet-Home',cat:'Helmet',name:'Home',tag:'Home',image:'./artwork/helmet-home.png',placeholder:false},
  {id:'Helmet-Away',cat:'Helmet',name:'Away',tag:'Away',image:'./artwork/helmet-away.png',placeholder:false},
@@ -42,6 +51,7 @@ function installCategory(target,cat){
 }
 function mergeCatalog(target){
  let changed=false;
+ const mode=modeFor(target.filter,target.pieces.find(p=>p.cat==='Jersey'&&p.id===target.selection.Jersey));if(mode!==target.filter){target.filter=mode;changed=true;}
  if(!Array.isArray(target.history)){target.history=[];changed=true;}
  const version=target.catalogVersion||0;
  for(const p of target.pieces){if(LEGACY_ART.has(p.image)){p.image=LEGACY_ART.get(p.image);changed=true;}}
@@ -59,7 +69,7 @@ function openDB(){return new Promise((res,rej)=>{const r=indexedDB.open('TempleU
 function read(){return new Promise((res,rej)=>{let r=db.transaction('data').objectStore('data').get('state');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error);});}
 function persist(){const snapshot=structuredClone(state);if(!db){toast('Storage unavailable; export a backup.');return Promise.resolve(false)}queue=queue.catch(()=>{}).then(()=>new Promise((res,rej)=>{let tx=db.transaction('data','readwrite');tx.objectStore('data').put(snapshot,'state');tx.oncomplete=()=>res(true);tx.onerror=tx.onabort=()=>rej(tx.error);})).catch(()=>{toast('Could not save data. Export a backup now.');return false});return queue;}
 function toast(msg){const el=$('#toast');el.textContent=msg;el.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.classList.remove('show'),3200);}
-function normalize(){for(const c of CATS){if(!get(state.selection[c])||get(state.selection[c]).cat!==c)state.selection[c]=list(c)[0]?.id;}}
+function normalize(){state.filter=modeFor(state.filter,get(state.selection.Jersey));for(const c of CATS){if(!get(state.selection[c])||get(state.selection[c]).cat!==c)state.selection[c]=list(c)[0]?.id;}}
 function artwork(p,cat){return '<div class="art">'+(p&&isImage(p.image)?'<img alt="'+esc(p.name)+'" src="'+p.image+'">':'<div class="placeholder">'+icon('photo')+'<strong>'+esc(cat||p?.cat||'Equipment')+' artwork</strong><span>Awaiting upload</span></div>')+'</div>'}
 function render(){normalize();document.querySelectorAll('nav button').forEach(b=>{b.classList.toggle('active',b.dataset.tab===tab);b.setAttribute('aria-current',b.dataset.tab===tab?'page':'false')});$('#actions').innerHTML=tab==='studio'?'<div class="action-bar"><div class="action-inner"><button class="primary" data-act="random">'+icon('shuffle')+' Randomize</button><button class="accent" data-act="save">'+icon('bookmark')+' '+(editing?'Update Combo':'Save Combo')+'</button></div></div>':'';
  if(tab==='studio')studio();if(tab==='locker'||tab==='manage')locker();if(tab==='saved')saved();if(tab==='history')history();}
@@ -71,7 +81,7 @@ function studio(){
  };
  main.innerHTML='<section class="uniform-stage'+(visibleCats.length===6?' has-accessories':'')+'" aria-label="Complete uniform preview">'+visibleCats.map(row).join('')+'</section>'+
  (editing?'<div class="note">Editing '+esc(state.combos.find(c=>c.id===editing)?.name)+' <button data-act="cancel-edit">New combo</button></div>':'')+
- '<div class="filter studio-filter"><label for="filter">Randomizer</label><select id="filter" class="grow">'+['Any','Home','Away','Alternate','Specialty'].map(t=>'<option '+(state.filter===t?'selected':'')+'>'+t+'</option>').join('')+'</select><button data-act="filters" aria-label="Randomizer filters and piece locks">'+icon('settingsIcon')+'</button></div>';
+ '<div class="filter studio-filter"><label for="filter">Randomizer</label><select id="filter" class="grow">'+RANDOM_MODES.map(t=>'<option value="'+t+'" '+(state.filter===t?'selected':'')+'>'+t.toUpperCase()+'</option>').join('')+'</select><button data-act="filters" aria-label="Randomizer filters and piece locks">'+icon('settingsIcon')+'</button></div>';
 }
 function tile(p,mode){return '<div class="tile '+(state.selection[p.cat]===p.id?'selected':'')+'">'+artwork(p,p.cat)+'<strong>'+esc(p.name)+'</strong><div class="sub">'+esc(p.tag)+(p.placeholder?' · Placeholder':'')+'</div><div class="row">'+(mode==='manage'?'<button data-act="edit-piece" data-id="'+esc(p.id)+'">'+(p.placeholder?'Add artwork':'Edit')+'</button>': '<button data-act="pick" data-id="'+esc(p.id)+'">'+(state.selection[p.cat]===p.id?'Selected':'Select')+'</button>')+'</div></div>'}
 function catTabs(){return '<div class="tabs" aria-label="Equipment categories">'+CATS.map(c=>'<button data-act="category" data-cat="'+c+'" class="'+(c===category?'active':'')+'">'+c+'</button>').join('')+'</div>'}
@@ -116,12 +126,57 @@ function show(title,html){$('#modal-title').textContent=title;body.innerHTML=htm
 function close(){if(modal.open)modal.close();}
 function navigate(t){tab=t;render();window.scrollTo(0,0);}
 function cycle(cat,dir){const all=list(cat);if(!all.length)return;let i=all.findIndex(p=>p.id===state.selection[cat]);state.selection[cat]=all[(i+dir+all.length)%all.length].id;persist();render();}
-function randomize(){let changed=0,missing=[];for(const cat of CATS){if(state.locks[cat])continue;let pool=list(cat).filter(p=>(state.filter==='Any'||p.tag===state.filter||p.tag==='Universal')&&(!state.exclude||p.tag!=='Specialty'));if(!pool.length){missing.push(cat);continue}let choices=pool.filter(p=>p.id!==state.selection[cat]);if(choices.length)pool=choices;let p=pool[Math.floor(Math.random()*pool.length)];if(p.id!==state.selection[cat])changed++;state.selection[cat]=p.id;}persist();render();toast(missing.length?'No matching '+missing.join(', ')+'; kept existing.':changed?'New combo generated':'No other eligible pieces. Check locks and filters.');}
+function jerseyPool(pieces,mode){
+ const jerseys=pieces.filter(p=>p.cat==='Jersey'&&!p.placeholder);
+ const canonical=(id,test)=>{const preferred=jerseys.find(p=>p.id===id);return preferred?[preferred]:jerseys.filter(test);};
+ if(mode==='Home')return canonical('Jersey-Home',isHomeJersey);
+ if(mode==='Away')return canonical('Jersey-Away',isStandardAwayJersey);
+ if(mode==='Alternates')return jerseys.filter(isAlternateJersey);
+ if(mode==='Bowl/Specialty Away')return jerseys.filter(isAwayJersey);
+ return jerseys.filter(p=>!isAwayJersey(p));
+}
+function selectRandom(pool,current,rng=Math.random){
+ const alternatives=pool.filter(p=>p.id!==current);
+ const choices=alternatives.length?alternatives:pool;
+ return choices[Math.floor(rng()*choices.length)];
+}
+function randomizeSelection(target,rng=Math.random){
+ const mode=modeFor(target.filter,target.pieces.find(p=>p.id===target.selection.Jersey)),specialty=mode.startsWith('Bowl/Specialty');
+ const jerseys=jerseyPool(target.pieces,mode);
+ if(!jerseys.length)return {changed:0,missing:['Jersey'],blocked:true,jerseyOverride:false};
+ let changed=0,missing=[],jerseyOverride=false;
+ for(const cat of CATS){
+  const current=target.selection[cat];let pool;
+  if(cat==='Jersey'){
+   pool=jerseys;
+   if(target.locks[cat]&&pool.some(p=>p.id===current))continue;
+   if(target.locks[cat])jerseyOverride=true;
+  }else{
+   if(target.locks[cat])continue;
+   pool=target.pieces.filter(p=>p.cat===cat&&!p.placeholder&&(specialty||!target.exclude||p.tag!=='Specialty'));
+   if(!pool.length){if(cat!=='Accessories')missing.push(cat);continue;}
+   if(specialty&&cat==='Helmet'){
+    const chrome=pool.filter(isChromeHelmet),other=pool.filter(p=>!isChromeHelmet(p));
+    // Chrome is preferred, but special games can occasionally use another helmet.
+    if(chrome.length)pool=(!other.length||rng()<.85)?chrome:other;
+   }
+  }
+  const next=selectRandom(pool,current,rng);
+  if(next&&next.id!==current){target.selection[cat]=next.id;changed++;}
+ }
+ return {changed,missing,blocked:false,jerseyOverride};
+}
+function randomize(){
+ const r=randomizeSelection(state);
+ if(r.blocked){toast('No eligible jersey for '+state.filter+'. Check the artwork names and uniform types.');return;}
+ persist();render();
+ toast(r.missing.length?'No eligible '+r.missing.join(', ')+'; kept existing.':r.jerseyOverride?'New combo generated; jersey adjusted to match the mode.':r.changed?'New combo generated':'No other eligible pieces. Check locks and filters.');
+}
 function saveDialog(){let c=state.combos.find(c=>c.id===editing);show(c?'Update combination':'Save combination','<form id="combo-form"><div class="field"><label for="combo-name">Combination name</label><input id="combo-name" required maxlength="80" placeholder="e.g. Warhawk Classic" value="'+esc(c?.name||'')+'"></div><div class="field"><label for="combo-tag">Category</label><select id="combo-tag">'+['Home','Away','Alternate','Rivalry','Championship','Specialty'].map(t=>'<option '+(c?.tag===t?'selected':'')+'>'+t+'</option>').join('')+'</select></div><button class="accent full" type="submit">'+(c?'Update Combo':'Save Combo')+'</button></form>');}
 function pieceDialog(p){show(p?'Edit equipment':'Upload equipment','<form id="piece-form" data-id="'+esc(p?.id||'')+'"><div class="field"><label for="piece-name">Name</label><input id="piece-name" required maxlength="100" value="'+esc(p&&!p.placeholder?p.name:'')+'" placeholder="e.g. Vintage Flight"></div><div class="field"><label for="piece-cat">Equipment category</label><select id="piece-cat" '+(p?'disabled':'')+'>'+CATS.map(c=>'<option '+((p?.cat||category)===c?'selected':'')+'>'+c+'</option>').join('')+'</select></div><div class="field"><label for="piece-tag">Uniform type</label><select id="piece-tag">'+TAGS.map(t=>'<option '+(p?.tag===t?'selected':'')+'>'+t+'</option>').join('')+'</select></div><div class="field"><label for="piece-file">'+(p?.image?'Replace artwork (optional)':'Artwork image')+'</label><input id="piece-file" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/avif" '+(!p?.image?'required':'')+'></div>'+(p?.image?artwork(p,p.cat):'')+'<button class="accent full" type="submit">Save equipment</button>'+(p&&!p.placeholder?'<button type="button" class="danger full" data-act="delete-piece" data-id="'+esc(p.id)+'">Delete equipment</button>':'')+'</form>');}
 function fileData(file){return new Promise((res,rej)=>{let r=new FileReader();r.onload=()=>res(r.result);r.onerror=rej;r.readAsDataURL(file);});}
 function settings(){show('Settings & backup','<div class="settings-list"><h3>Install on iPhone</h3><p class="sub">Open this site in Safari, tap Share, then Add to Home Screen. Enable Open as Web App if prompted.</p><h3>Data & artwork</h3><p class="sub">Your equipment, saved combinations, and season history are stored on this device. Export a backup before clearing browser data or switching devices.</p><button data-act="export">Export backup</button><button data-act="import">Restore backup</button><input id="restore-file" hidden type="file" accept=".json,application/json"><button data-act="request-persist">Protect local storage</button><p class="notice">Storage protection depends on your browser. Backups include all uploaded artwork and logged games.</p></div>');}
-function validate(x){if(!x||(x.currentSeason!==undefined&&(!Number.isInteger(x.currentSeason)||x.currentSeason<1900||x.currentSeason>2200))||(x.history!==undefined&&!validHistory(x.history))||x.version!==1||!Array.isArray(x.pieces)||!Array.isArray(x.combos)||!x.selection||!x.locks||!['Any','Home','Away','Alternate','Specialty'].includes(x.filter))return false;let ids=new Set();for(const p of x.pieces){if(!p||typeof p.id!=='string'||ids.has(p.id)||!CATS.includes(p.cat)||typeof p.name!=='string'||!p.name.trim()||!TAGS.includes(p.tag)||typeof p.placeholder!=='boolean'||(p.image!==''&&!isImage(p.image)))return false;ids.add(p.id)}if(CATS.some(c=>!x.pieces.some(p=>p.cat===c)))return false;let comboIds=new Set();for(const c of x.combos){if(!c||typeof c.id!=='string'||comboIds.has(c.id)||typeof c.name!=='string'||typeof c.tag!=='string'||!c.selection||typeof c.favorite!=='boolean'||!Number.isFinite(c.updated)||CATS.some(cat=>!x.pieces.some(p=>p.id===c.selection[cat]&&p.cat===cat)))return false;comboIds.add(c.id)}return true;}
+function validate(x){if(!x||(x.currentSeason!==undefined&&(!Number.isInteger(x.currentSeason)||x.currentSeason<1900||x.currentSeason>2200))||(x.history!==undefined&&!validHistory(x.history))||x.version!==1||!Array.isArray(x.pieces)||!Array.isArray(x.combos)||!x.selection||!x.locks||![...RANDOM_MODES,...LEGACY_MODES].includes(x.filter))return false;let ids=new Set();for(const p of x.pieces){if(!p||typeof p.id!=='string'||ids.has(p.id)||!CATS.includes(p.cat)||typeof p.name!=='string'||!p.name.trim()||!TAGS.includes(p.tag)||typeof p.placeholder!=='boolean'||(p.image!==''&&!isImage(p.image)))return false;ids.add(p.id)}if(CATS.some(c=>!x.pieces.some(p=>p.cat===c)))return false;let comboIds=new Set();for(const c of x.combos){if(!c||typeof c.id!=='string'||comboIds.has(c.id)||typeof c.name!=='string'||typeof c.tag!=='string'||!c.selection||typeof c.favorite!=='boolean'||!Number.isFinite(c.updated)||CATS.some(cat=>!x.pieces.some(p=>p.id===c.selection[cat]&&p.cat===cat)))return false;comboIds.add(c.id)}return true;}
 document.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;if(b.id==='settings'){settings();return}if(b.id==='close'){close();return}if(b.dataset.tab){close();navigate(b.dataset.tab);return}const {act,cat,id}=b.dataset;if(!act)return;const c=state.combos.find(x=>x.id===id);switch(act){
 case 'prev':cycle(cat,-1);break;case 'next':cycle(cat,1);break;
 case 'lock':state.locks[cat]=!state.locks[cat];persist();render();break;
@@ -133,7 +188,7 @@ case 'view-game':{const g=state.history.find(x=>x.id===id);if(g)viewGame(g);brea
 case 'edit-game':{const g=state.history.find(x=>x.id===id);if(g)gameDialog(g);break}
 case 'delete-game':{const g=state.history.find(x=>x.id===id);if(g&&confirm('Delete the game against '+g.opponent+' from history?')){state.history=state.history.filter(x=>x.id!==id);await persist();render();toast('Game removed from history')}break}
 case 'random':randomize();break;case 'save':saveDialog();break;
-case 'filters':show('Randomizer filters','<div class="field"><label for="exclude">Specialty equipment</label><select id="exclude"><option value="false" '+(!state.exclude?'selected':'')+'>Include specialty pieces</option><option value="true" '+(state.exclude?'selected':'')+'>Exclude specialty pieces</option></select></div><h3>Lock equipment</h3><div class="lock-list">'+CATS.map(cat=>'<label class="lock-option"><input type="checkbox" data-lock-cat="'+cat+'" '+(state.locks[cat]?'checked':'')+'><span>'+cat+'</span></label>').join('')+'</div><p class="sub">Locked equipment never changes when randomized. Universal pieces can be selected by any type filter.</p><button class="accent full" data-act="close-modal">Done</button>');break;
+case 'filters':show('Randomizer filters','<div class="field"><label for="exclude">Specialty equipment</label><select id="exclude"><option value="false" '+(!state.exclude?'selected':'')+'>Include specialty pieces</option><option value="true" '+(state.exclude?'selected':'')+'>Exclude specialty pieces</option></select></div><h3>Lock equipment</h3><div class="lock-list">'+CATS.map(cat=>'<label class="lock-option"><input type="checkbox" data-lock-cat="'+cat+'" '+(state.locks[cat]?'checked':'')+'><span>'+cat+'</span></label>').join('')+'</div><p class="sub">Piece locks are respected, except the jersey changes if needed to match the selected mode. Specialty modes ignore the specialty exclusion and favor chrome helmets. For specialty away, tag light jerseys Away or use Away/White in their names.</p><button class="accent full" data-act="close-modal">Done</button>');break;
 case 'close-modal':close();break;case 'cancel-edit':editing=null;render();break;
 case 'category':category=cat;render();break;case 'all-saved':savedOnly=false;render();break;case 'favorites':savedOnly=true;render();break;
 case 'favorite':if(c){c.favorite=!c.favorite;persist();render()}break;
@@ -146,7 +201,7 @@ case 'export':{let a=document.createElement('a');let u=URL.createObjectURL(new B
 case 'import':$('#restore-file').click();break;
 case 'request-persist':{try{let ok=await navigator.storage.persist();toast(ok?'Persistent storage granted':'Browser did not grant storage protection')}catch{toast('Storage protection is unavailable')}break}
 }});
-document.addEventListener('change',async e=>{if(e.target.id==='history-season'){historySeason=e.target.value;render();return}if(e.target.id==='game-source'){const g=state.history.find(x=>x.id===$('#game-form').dataset.id);$('#game-preview').innerHTML=historyArtwork(gameSource(e.target.value,g).pieces);return}if(e.target.dataset.lockCat&&CATS.includes(e.target.dataset.lockCat)){state.locks[e.target.dataset.lockCat]=e.target.checked;persist()}if(e.target.id==='filter'){state.filter=e.target.value;persist()}if(e.target.id==='exclude'){state.exclude=e.target.value==='true';persist()}if(e.target.id==='restore-file'){let f=e.target.files[0];if(!f)return;try{let x=JSON.parse(await f.text());if(!validate(x))throw Error('Invalid backup');if(!confirm('Restore this backup? It replaces all current equipment, combinations and season history.'))return;state=x;mergeCatalog(state);editing=null;historySeason=null;normalize();await persist();close();render();toast('Backup restored')}catch{toast('Unable to restore: invalid or unreadable backup.')}finally{e.target.value=''}}});
+document.addEventListener('change',async e=>{if(e.target.id==='history-season'){historySeason=e.target.value;render();return}if(e.target.id==='game-source'){const g=state.history.find(x=>x.id===$('#game-form').dataset.id);$('#game-preview').innerHTML=historyArtwork(gameSource(e.target.value,g).pieces);return}if(e.target.dataset.lockCat&&CATS.includes(e.target.dataset.lockCat)){state.locks[e.target.dataset.lockCat]=e.target.checked;persist()}if(e.target.id==='filter'){state.filter=modeFor(e.target.value,get(state.selection.Jersey));persist()}if(e.target.id==='exclude'){state.exclude=e.target.value==='true';persist()}if(e.target.id==='restore-file'){let f=e.target.files[0];if(!f)return;try{let x=JSON.parse(await f.text());if(!validate(x))throw Error('Invalid backup');if(!confirm('Restore this backup? It replaces all current equipment, combinations and season history.'))return;state=x;mergeCatalog(state);editing=null;historySeason=null;normalize();await persist();close();render();toast('Backup restored')}catch{toast('Unable to restore: invalid or unreadable backup.')}finally{e.target.value=''}}});
 document.addEventListener('submit',async e=>{if(e.target.id==='season-form'){e.preventDefault();const year=Number($('#dynasty-season').value);if(!Number.isInteger(year)||year<1900||year>2200){toast('Enter a season between 1900 and 2200');return}state.currentSeason=year;historySeason=String(year);const ok=await persist();close();render();if(ok)toast('Dynasty season set to '+year);return}if(e.target.id==='game-form'){e.preventDefault();const old=state.history.find(x=>x.id===e.target.dataset.id),season=Number($('#game-season').value),week=$('#game-week').value.trim(),opponent=$('#game-opponent').value.trim();if(!week||!opponent||!Number.isInteger(season)||season<1900||season>2200){toast('Enter a valid season, week and opponent');return}const data={id:old?.id||uid(),season,week,opponent,venue:$('#game-venue').value,date:$('#game-date').value,result:$('#game-result').value.trim(),notes:$('#game-notes').value.trim(),...gameSource($('#game-source').value,old),created:old?.created||Date.now(),updated:Date.now()};if(old)Object.assign(old,data);else state.history.push(data);historySeason=String(season);const ok=await persist();close();navigate('history');if(ok)toast('Game saved to season history');return}if(e.target.id==='combo-form'){e.preventDefault();const name=$('#combo-name').value.trim();if(!name){toast('Enter a combination name');return}let c=state.combos.find(c=>c.id===editing);let data={name,tag:$('#combo-tag').value,selection:{...state.selection},updated:Date.now()};if(c)Object.assign(c,data);else state.combos.unshift({id:uid(),favorite:false,...data});editing=null;const ok=await persist();close();render();if(ok)toast('Combination saved')}
 if(e.target.id==='piece-form'){e.preventDefault();const form=e.target,btn=form.querySelector('[type=submit]');btn.disabled=true;try{const old=get(form.dataset.id),file=$('#piece-file').files[0],cat=$('#piece-cat').value,name=$('#piece-name').value.trim();if(!name)throw Error('Enter a name');if(file&&file.size>25*1024*1024)throw Error('Artwork must be under 25 MB');const image=file?await fileData(file):old?.image;if(!isImage(image))throw Error('Choose a supported image file');const piece={id:old?.id||uid(),cat,name,tag:$('#piece-tag').value,image,placeholder:false};if(old)Object.assign(old,piece);else state.pieces.push(piece);state.selection[cat]=piece.id;category=cat;const ok=await persist();close();render();if(ok)toast('Artwork saved')}catch(err){toast(err.message||'Could not upload artwork');btn.disabled=false}}});
 (async()=>{try{db=await openDB();const saved=await read();if(saved&&validate(saved)){state=saved;if(mergeCatalog(state))await persist()}else{mergeCatalog(state);await persist()}}catch{storageOK=false;mergeCatalog(state);toast('Local storage is unavailable. Use backup to keep your work.')}render();if('serviceWorker'in navigator)navigator.serviceWorker.register('./sw.js').catch(()=>{});})();
